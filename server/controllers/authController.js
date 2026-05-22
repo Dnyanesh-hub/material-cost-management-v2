@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const { validationResult } = require('express-validator');
 const User = require('../models/User');
+const AuditLog = require('../models/AuditLog'); // ✅ FIX: was missing, caused ReferenceError on login
 
 const generateToken = (id) =>
   jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRE || '7d' });
@@ -61,14 +62,29 @@ exports.login = async (req, res, next) => {
 
     const token = generateToken(user._id);
 
+    // ✅ CORRECT: AuditLog is now imported above, so this works
+    setImmediate(() => {
+      AuditLog.addLog({
+        userId:    user._id,
+        action:    'LOGIN',
+        entity:    'Auth',
+        ipAddress: req.ip,
+        details: {
+          email:     user.email,
+          role:      user.role,
+          userAgent: req.headers['user-agent']?.slice(0, 100),
+        },
+      });
+    });
+
     res.json({
       success: true,
       token,
       data: {
-        _id: user._id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
+        _id:        user._id,
+        name:       user.name,
+        email:      user.email,
+        role:       user.role,
         department: user.departmentId,
       },
     });
@@ -94,12 +110,16 @@ exports.getUsers = async (req, res, next) => {
       filter.departmentId = req.user.departmentId._id;
     }
 
-    const page = parseInt(req.query.page) || 1;
+    const page  = parseInt(req.query.page)  || 1;
     const limit = parseInt(req.query.limit) || 10;
-    const skip = (page - 1) * limit;
+    const skip  = (page - 1) * limit;
 
     const [users, total] = await Promise.all([
-      User.find(filter).populate('departmentId', 'name code').skip(skip).limit(limit).sort('-createdAt'),
+      User.find(filter)
+        .populate('departmentId', 'name code')
+        .skip(skip)
+        .limit(limit)
+        .sort('-createdAt'),
       User.countDocuments(filter),
     ]);
 
